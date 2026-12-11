@@ -1,5 +1,5 @@
 'use strict';
-// v0.4.0 extension. Legacy data schema is retained; test version uses a different storage key.
+// v0.4.1 extension. Legacy data schema is retained; test version uses a different storage key.
 const FLEX_GROUP=['主食','主菜','副菜','その他'];
 const FLEX_MEALS=['朝食','昼食','夕食','間食'];
 const fdata=()=>state.flex||(state.flex={pools:{},batches:{},pantry:{}});
@@ -35,9 +35,37 @@ function readDraftFields(){if(!draft)return;for(const [id,k] of [['fnote','note'
 function saveRecord(data,skip=false){const old=logFor(data.date,data.m,data.p);if(old&&!old.freeItems)throw Error('旧記録は置き換えられません');if(!skip&&!data.items.length)throw Error('料理を1品以上選んでください');const items=skip?[]:clone(data.items);for(const it of items){if(!(it.portion>0&&it.portion<=100)||it.n.some(v=>!Number.isFinite(v)||v<0))throw Error('摂取量が不正です');}for(const id of new Set(items.map(x=>x.batch).filter(Boolean))){const b=fdata().batches[id];if(!b||b.date>data.date||items.filter(x=>x.batch===id).reduce((a,x)=>a+x.portion,0)>(b.discarded?(old?.freeItems||[]).filter(x=>x.batch===id).reduce((a,x)=>a+x.portion,0):batchLeft(id,old))+1e-7)throw Error('作り置き残量を超えています');}const w=monday(data.date),created=!state.weeks[w];if(created)state.weeks[w]=newWeek(w);const k=keyFor(data.date,data.m,data.p);state.weeks[w].logs[k]={status:skip?'skip':'changed',portion:null,n:nsum(items),freeItems:items,dishes:items.map(x=>x.name),rating:data.rating,minutes:data.minutes,note:data.note,savedAt:new Date().toISOString()};if(!save()){if(created)delete state.weeks[w];else if(old)state.weeks[w].logs[k]=old;else delete state.weeks[w].logs[k];throw Error('保存に失敗しました');}}
 function addItem(d,b=null){if(b&&b.discarded)throw Error("廃棄済みの作り置きです");if(draft.items.length>=100)throw Error('料理数の上限です');let portion=b?Math.min(1,batchLeft(b.id,logFor(draft.date,draft.m,draft.p))):1;const base=b?b.n:fn(d);const keys=Object.keys(d.ingredients).filter(k=>k!=='water');const single=keys.length===1;const gp=b?.yield?b.yield/b.portions:!b&&single?d.ingredients[keys[0]]/2:0;draft.items.push({name:d.name,recipeId:d.id,batch:b?.id||'',portion,n:base.map(v=>v*portion),gramsPerPortion:gp,gramLabel:!b&&keys[0]==='oats'?'乾燥g':'摂取g'});}
 function changePortion(i,p){const it=draft.items[i];if(!it||!Number.isFinite(p)||p<=0||p>100)throw Error('0より大きい人前を入力してください');it.n=it.n.map(v=>v/it.portion*p);it.portion=p;}
-function poolPrompt(request){return `減塩・LDL対策の1週間の料理候補を提案してください。曜日や食事は固定しない。2人分の材料で各料理を作り、1人前はその半量。主食2〜3、主菜5〜7、副菜6〜8、その他2〜4種類。温かい料理・作り置き・サバ缶、キャベツ、玉ねぎ、酢を活用。1人1日目標P${state.goals[0]}g F${state.goals[1]}g 総炭水化物${state.goals[2]}g 食塩${state.goals[3]}g未満 繊維${state.goals[4]}g以上。候補の組み合わせによって栄養量は変動する。希望:${request.slice(0,500)}。食品IDのみ使用。食品成分100g当たり:[名前,P,F,C,食塩,繊維] ${JSON.stringify(state.foods)}。JSONのみ出力 {"dishes":[{"name":"もち麦ご飯","type":0,"ingredients":{"rice":300},"steps":"温める。","planned":8}]}。type 0主食1主菜2副菜3その他。plannedは1週間に調理する合計人前（0〜100）。2人分の材料重量g、水のみml。鶏肉は中心75℃1分相当。個人の氏名や記録は不要。`;}
+function poolPrompt(request){return `減塩・LDL対策の1週間の料理候補を提案してください。曜日や食事は固定しない。2人分の材料で各料理を作り、1人前はその半量。主食2〜3、主菜5〜7、副菜6〜8、その他2〜4種類。温かい料理・作り置き・サバ缶、キャベツ、玉ねぎ、酢を活用。1人1日目標P${state.goals[0]}g F${state.goals[1]}g 総炭水化物${state.goals[2]}g 食塩${state.goals[3]}g未満 繊維${state.goals[4]}g以上。候補の組み合わせによって栄養量は変動する。希望:${request.slice(0,500)}。同じ料理名を重複させない。副菜は異なる料理を提案する。食品IDのみ使用。食品成分100g当たり:[名前,P,F,C,食塩,繊維] ${JSON.stringify(state.foods)}。JSONのみ出力 {"dishes":[{"name":"もち麦ご飯","type":0,"ingredients":{"rice":300},"steps":"温める。","planned":8}]}。type 0主食1主菜2副菜3その他。plannedは1週間に調理する合計人前（0〜100）。2人分の材料重量g、水のみml。鶏肉は中心75℃1分相当。個人の氏名や記録は不要。`;}
 function parsePool(raw){if(raw.length>200000)throw Error('回答が長すぎます');const o=JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,''));if(!Array.isArray(o.dishes)||o.dishes.length<3||o.dishes.length>40)throw Error('候補は3〜40品');const ds=o.dishes.map(r=>{if(!r||typeof r.name!=='string'||!r.name.trim()||r.name.length>100||typeof r.steps!=='string'||!r.steps.trim()||r.steps.length>4000||![0,1,2,3].includes(r.type)||!r.ingredients||Array.isArray(r.ingredients)||typeof r.ingredients!=='object'||!Object.keys(r.ingredients).length||Object.entries(r.ingredients).some(([k,v])=>!Object.hasOwn(state.foods,k)||typeof v!=='number'||!Number.isFinite(v)||v<=0||v>5000)||typeof r.planned!=='number'||!Number.isFinite(r.planned)||r.planned<0||r.planned>100)throw Error('料理名、区分、材料、手順、予定人前を確認してください');return {id:'ai-'+uid(),name:r.name,type:r.type,ingredients:r.ingredients,steps:r.steps,planned:r.planned,yield:0}});if(![0,1,2].every(t=>ds.some(d=>d.type===t)))throw Error('主食・主菜・副菜が必要です');return ds;}
-function suggestMeal(){const n=dateTotal(selected,person),remaining=state.goals.map((v,i)=>Math.max(0,v-n[i])),ds=availableDishes(),ready=Object.values(fdata().batches).filter(b=>b.date<=selected&&batchLeft(b.id)>0),choices=[...ds.map(d=>({d,n:fn(d),b:null})),...ready.map(b=>({d:b.dish,n:b.n,b}))],groups=[0,1,2].map(t=>choices.filter(x=>x.d.type===t));let best=null,score=Infinity;if(remaining[3]<=0)return null;const evaluate=items=>{const ids=new Set(items.filter(x=>x.b).map(x=>x.b.id));for(const id of ids)if(items.filter(x=>x.b?.id===id).reduce((s,x)=>s+x.p,0)>batchLeft(id)+1e-7)return;const v=items.reduce((s,it)=>sum(s,it.n.map(x=>x*it.p)),zero());if(v[3]>=remaining[3])return;let loss=[0,1,2].reduce((a,k)=>a+((v[k]-remaining[k])/[5,4,15][k])**2,0)+Math.max(0,remaining[4]-v[4])**2/16+items.filter(it=>!it.b).length*.18;if(loss<score){score=loss;best={items,n:v}}};if(groups.some(g=>!g.length))return null;for(let i=0;i<1800;i++){let pick=g=>g[Math.floor(Math.random()*g.length)];let a=pick(groups[0]),b=pick(groups[1]),c=pick(groups[2]),d=pick(groups[2]);evaluate([{...a,p:[.5,1,1.5,2][i%4]},{...b,p:[.5,1,1.5][i%3]},{...c,p:1},{...d,p:.5}]);}return best;}
+// 同一レシピの別バッチ・別IDの同名候補も同じ料理として扱う。
+const proposalName=d=>String(d.name||'').normalize('NFKC').replace(/[\s\u3000]+/gu,'').toLowerCase();
+const sameProposalDish=(a,b)=>a.d.id===b.d.id||proposalName(a.d)===proposalName(b.d);
+function suggestMeal(){
+ const n=dateTotal(selected,person),remaining=state.goals.map((v,i)=>Math.max(0,v-n[i])),ds=availableDishes(),ready=Object.values(fdata().batches).filter(b=>b.date<=selected&&batchLeft(b.id)>0),choices=[...ds.map(d=>({d,n:fn(d),b:null})),...ready.map(b=>({d:b.dish,n:b.n,b}))],groups=[0,1,2].map(t=>choices.filter(x=>x.d.type===t));
+ let best=null,score=Infinity;if(remaining[3]<=0||groups.some(g=>!g.length))return null;
+ const evaluate=items=>{
+  const sides=items.filter(x=>x.d.type===2);
+  if(sides.some((x,i)=>sides.slice(i+1).some(y=>sameProposalDish(x,y))))return;
+  const ids=new Set(items.filter(x=>x.b).map(x=>x.b.id));for(const id of ids)if(items.filter(x=>x.b?.id===id).reduce((s,x)=>s+x.p,0)>batchLeft(id)+1e-7)return;
+  const v=items.reduce((s,it)=>sum(s,it.n.map(x=>x*it.p)),zero());if(v[3]>=remaining[3])return;
+  let loss=[0,1,2].reduce((a,k)=>a+((v[k]-remaining[k])/[5,4,15][k])**2,0)+Math.max(0,remaining[4]-v[4])**2/16+items.filter(it=>!it.b).length*.18;
+  if(loss<score){score=loss;best={items,n:v}};
+ };
+ const pick=g=>g[Math.floor(Math.random()*g.length)];
+ const alternatives=groups[2].map(c=>groups[2].filter(d=>!sameProposalDish(c,d)));
+ const firsts=groups[2].map((c,i)=>({c,others:alternatives[i]})).filter(x=>x.others.length);
+ // 2種類が存在する場合は、異なる副菜だけを組み合わせる。
+ if(firsts.length)for(let i=0;i<1800;i++){
+  const a=pick(groups[0]),b=pick(groups[1]),{c,others}=pick(firsts),d=pick(others);
+  evaluate([{...a,p:[.5,1,1.5,2][i%4]},{...b,p:[.5,1,1.5][i%3]},{...c,p:1},{...d,p:.5}]);
+ }
+ // 候補が1種類しかない、または塩分・残量制約で2品案が見つからない場合。
+ if(!best)for(let i=0;i<1800;i++){
+  const a=pick(groups[0]),b=pick(groups[1]),c=pick(groups[2]);
+  evaluate([{...a,p:[.5,1,1.5,2][i%4]},{...b,p:[.5,1,1.5][i%3]},{...c,p:[.5,1,1.5][Math.floor(i/12)%3]}]);
+ }
+ return best;
+}
 function addCandidates(ds){const p=pool()||(fdata().pools[week]={dishes:[],checked:{}});const sig=d=>JSON.stringify([d.name,d.type,d.ingredients]);const exists=new Set(p.dishes.map(sig));let added=0;for(const d of ds){if(p.dishes.length>=100)break;if(exists.has(sig(d)))continue;const copy=clone(d);if(p.dishes.some(x=>x.id===copy.id))copy.id='recipe-'+uid();p.dishes.push(copy);exists.add(sig(copy));added++}return added;}
 function openPoolAI(){flexAI=null;openDialog(`<h2>AIで週間料理候補を作成</h2><p>希望を入力し、指示文をChatGPTへ貼り付けてください。回答を取り込むと、各料理の栄養量を再計算します。毎日の達成は実際の食事の組み合わせに依存します。</p><label>料理の希望（個人情報を入力しない）<textarea id="poolRequest" rows="3" maxlength="500"></textarea></label><button data-flex="prompt">指示文作成</button><label>指示文<textarea id="poolPrompt" rows="5" readonly></textarea></label><button data-flex="copyprompt">コピー</button> <a href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">ChatGPTを開く</a><label>JSON回答<textarea id="poolAnswer" rows="6"></textarea></label><button class="primary" data-flex="checkpool">候補と栄養を確認</button><button data-close>取消</button>`);document.getElementById('poolPrompt').value=poolPrompt('');}
 function copyText(txt){return navigator.clipboard?.writeText(txt).then(()=>alert('コピーしました')).catch(()=>{openDialog(`<h2>コピー用テキスト</h2><textarea readonly rows="15">${esc(txt)}</textarea><button data-close>閉じる</button>`)})||Promise.resolve(openDialog(`<h2>コピー用テキスト</h2><textarea readonly rows="15">${esc(txt)}</textarea><button data-close>閉じる</button>`));}
